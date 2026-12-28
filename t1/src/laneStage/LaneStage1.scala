@@ -436,7 +436,10 @@ class LaneStage1(parameter: LaneParameter, isLastSlot: Boolean) extends Module {
       crossReadResultQueue.map(_.deq.valid || !pipeQueue.deq.bits.decodeResult(Decoder.crossRead))
   val allDataQueueValid: Bool      = VecInit(dataQueueValidVec).asUInt.andR
   dequeue.valid          := allDataQueueValid && pipeQueue.deq.valid
-  dataQueueVs1.ready     := allDataQueueValid && dequeue.ready && pipeQueue.deq.bits.decodeResult(Decoder.vtype)
+  // an instruction with skipRead (vid.v) has not requested a read of vs1 (see queueBeforeCheck1.enq.valid): it must not
+  // dequeue the vs1 data of a younger instruction
+  dataQueueVs1.ready     := allDataQueueValid && dequeue.ready && pipeQueue.deq.bits.decodeResult(Decoder.vtype) &&
+    !pipeQueue.deq.bits.skipRead
   dataQueueVs2.deq.ready := allDataQueueValid && dequeue.ready && !pipeQueue.deq.bits.skipRead
   dataQueueVd.deq.ready  :=
     allDataQueueValid && dequeue.ready && !pipeQueue.deq.bits.decodeResult(Decoder.sReadVD)
