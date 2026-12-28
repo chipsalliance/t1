@@ -1359,6 +1359,15 @@ class Lane(val parameter: LaneParameter) extends Module with SerializableModule[
   }
   tokenManager.maskStageToken               := slots.head.maskStage.get.token
   slots.head.maskStage.get.instructionValid := tokenManager.instructionValid
+
+  // a reduction that has elements in this lane is on its way to the mask stage
+  val reducePending: Bool = RegInit(false.B)
+  when(laneRequest.fire && laneRequest.bits.decodeResult(Decoder.red) && !entranceControl.instructionFinished) {
+    reducePending := true.B
+  }.elsewhen(slots.head.maskStage.get.reduceStartReport) {
+    reducePending := false.B
+  }
+  slots.head.maskStage.get.reducePending := reducePending
   popCount                                  := slots.head.maskStage.get.reduceResultOut
 
   // todo: add mask unit write token
