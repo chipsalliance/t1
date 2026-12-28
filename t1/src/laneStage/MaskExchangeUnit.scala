@@ -244,6 +244,10 @@ class MaskExchangeUnit(parameter: LaneParameter) extends Module {
   @public
   val instructionValid: UInt = IO(Input(UInt(parameter.chaining1HBits.W)))
 
+  /** vd of the instructions in this lane, by instruction index. A cross lane write carries only the index. */
+  @public
+  val vdOfInstruction: Vec[UInt] = IO(Input(Vec(parameter.chaining1HBits, UInt(5.W))))
+
   @public
   val reduceResultOut: UInt = IO(Output(UInt(parameter.vlMaxBits.W)))
 
@@ -500,9 +504,21 @@ class MaskExchangeUnit(parameter: LaneParameter) extends Module {
   }.elsewhen(allocateIndex.valid && !allocateCheck) {
     allocateIndex.valid := false.B
   }
+  // instructions whose requests have reached the mask pipe of this lane
+  val maskPipeSeen: UInt = RegInit(0.U(parameter.chaining1HBits.W))
+  maskPipeSeen := (maskPipeSeen | maskAnd(
+    maskPipeEnqFire,
+    indexToOH(maskReqQueue.deq.bits.req.instructionIndex, parameter.chainingSize)
+  ).asUInt) & instructionValid
   writeArbiter.io.in.zipWithIndex.foreach { case (enq, index) =>
     val queue = crossLaneWriteQueue(index)
-    val enqAllocate: Bool = !allocateIndex.valid || allocateIndex.bits === queue.deq.bits.instructionIndex
+    // A write from another lane is taken only after the mask pipe of this lane has reached its instruction. Before
+    // that an older instruction (reduction, slide, ...) can still need the port for its own writes, and the
+    // allocation would lock it out.
+    val reached: Bool =
+      if (index < 4) ohCheck(maskPipeSeen, queue.deq.bits.instructionIndex, parameter.chainingSize) else true.B
+    val enqAllocate: Bool =
+      (!allocateIndex.valid || allocateIndex.bits === queue.deq.bits.instructionIndex) && reached
     val validWrite = queue.deq.bits.mask.orR
     enq.valid       := queue.deq.valid && enqAllocate && validWrite
     enq.bits        := queue.deq.bits
@@ -560,7 +576,8 @@ class MaskExchangeUnit(parameter: LaneParameter) extends Module {
   crossWriteDeqRequest.bits.mask             := deqRequestSelect.mask
   crossWriteDeqRequest.bits.groupCounter     := deqRequestSelect.groupCounter
   crossWriteDeqRequest.bits.instructionIndex := deqRequestSelect.instructionIndex
-  crossWriteDeqRequest.bits.vd               := maskPipeReqReg.vd
+  // the request in the mask pipe can belong to another instruction than the write selected here
+  crossWriteDeqRequest.bits.vd               := vdOfInstruction(deqRequestSelect.instructionIndex)
 
   val maskPipeReady: Bool =
     enqueue.bits.secondPipe.map(s => Mux(s, secondReqQueue.enq.ready, maskReqQueue.enq.ready)).getOrElse(true.B)

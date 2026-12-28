@@ -1359,6 +1359,12 @@ class Lane(val parameter: LaneParameter) extends Module with SerializableModule[
   }
   tokenManager.maskStageToken               := slots.head.maskStage.get.token
   slots.head.maskStage.get.instructionValid := tokenManager.instructionValid
+  // vd of every instruction offered to this lane, for the cross lane writes that arrive in the mask stage
+  val vdOfInstruction: Vec[UInt] = Reg(Vec(parameter.chaining1HBits, UInt(5.W)))
+  when(laneRequest.valid) {
+    vdOfInstruction(laneRequest.bits.instructionIndex) := laneRequest.bits.vd
+  }
+  slots.head.maskStage.get.vdOfInstruction  := vdOfInstruction
   popCount                                  := slots.head.maskStage.get.reduceResultOut
 
   // todo: add mask unit write token
