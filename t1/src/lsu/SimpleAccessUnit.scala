@@ -215,7 +215,10 @@ class SimpleAccessUnit(param: MSHRParam) extends Module with LSUPublic {
     val queue:   QueueIO[UInt] = Queue.io(chiselTypeOf(req.bits), param.maskRequestQueueSize)
     val deqLock: Bool          = RegInit(false.B)
     waitQueueDeq(index)  := deqLock
-    when(lsuRequest.valid || requestOffset || queue.deq.fire) {
+    // requestOffset stays high until the offset of the wanted lane has arrived. Release the locks only when the
+    // whole group is given up (see usedIndexedInstructionOffsets), or a lane that has already delivered dequeues
+    // a second time.
+    when(lsuRequest.valid || (requestOffset && waitQueueDeq.asUInt.andR) || queue.deq.fire) {
       deqLock := queue.deq.fire
     }
     offsetRelease(index) := queue.deq.fire
