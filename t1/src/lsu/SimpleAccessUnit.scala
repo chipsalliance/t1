@@ -351,14 +351,19 @@ class SimpleAccessUnit(param: MSHRParam) extends Module with LSUPublic {
   }
 
   // TODO: remove me.
-  val indexOfIndexedInstructionOffsetsNext: UInt = Wire(UInt(2.W))
+  val indexOfIndexedInstructionOffsetsNext: UInt = Wire(UInt((param.maxOffsetGroupSizeBits + 2).W))
 
   /** the current index in offset group for [[indexedInstructionOffsets]] TODO: remove `val
     * indexOfIndexedInstructionOffsetsNext: UInt = Wire(UInt(2.W))`
     */
   val indexOfIndexedInstructionOffsets: UInt =
     RegEnable(indexOfIndexedInstructionOffsetsNext, lsuRequest.valid || offsetQueueVec.head.deq.fire)
-  indexOfIndexedInstructionOffsetsNext := Mux(lsuRequest.valid, 3.U(2.W), indexOfIndexedInstructionOffsets + 1.U)
+  // counts every offset group of the instruction; -1 before the first group
+  indexOfIndexedInstructionOffsetsNext := Mux(
+    lsuRequest.valid,
+    Fill(param.maxOffsetGroupSizeBits + 2, true.B),
+    indexOfIndexedInstructionOffsets + 1.U
+  )
 
   /** record the used [[indexedInstructionOffsets]] for sending memory transactions. */
   val usedIndexedInstructionOffsets: Vec[Bool] = Wire(Vec(param.laneNumber, Bool()))
@@ -521,12 +526,10 @@ class SimpleAccessUnit(param: MSHRParam) extends Module with LSUPublic {
   val globalOffsetOfIndexedInstructionOffsets: UInt =
     (offsetIndex << offsetEEW).asUInt(nextElementForMemoryRequestIndex.getWidth + 1, 0)
 
-  /** MSB of [[globalOffsetOfIndexedInstructionOffsets]], indicate the offset group of current memory request. */
+  /** the offset group of the current memory request, counted from the start of the instruction. */
   val offsetGroupIndexOfMemoryRequest: UInt =
-    globalOffsetOfIndexedInstructionOffsets(
-      nextElementForMemoryRequestIndex.getWidth + 1,
-      nextElementForMemoryRequestIndex.getWidth
-    )
+    ((offsetIndex << offsetEEW) >> nextElementForMemoryRequestIndex.getWidth)
+      .asUInt(param.maxOffsetGroupSizeBits + 1, 0)
 
   /** LSB of [[globalOffsetOfIndexedInstructionOffsets]], used for extract the current offset need to be used from
     * [[indexedInstructionOffsets]]
@@ -554,17 +557,11 @@ class SimpleAccessUnit(param: MSHRParam) extends Module with LSUPublic {
       ).asUInt
     ).asUInt(0)
 
-  /** if the current memory request matches offset group. */
-  val offsetGroupMatch: UInt = offsetGroupIndexOfMemoryRequest ^ indexOfIndexedInstructionOffsets
-
-  /** for the case that EEW!=0, offset group maybe misaligned with the mask group
-    *   - eew = 0, offset group is aligned with mask group
-    *   - eew = 1, one mask group corresponds 2 offset group, [[offsetGroupIndexOfMemoryRequest(0)]] need to match
-    *     [[indexOfIndexedInstructionOffsets(0)]]
-    *   - eew = 2, one mask group corresponds 4 offset group, [[offsetGroupIndexOfMemoryRequest]] need to match
-    *     [[indexOfIndexedInstructionOffsets]]
+  /** the offset group in [[indexedInstructionOffsets]] is the one of the current memory request. The groups are
+    * compared in full: when the mask skips whole mask groups, the offset groups of the skipped elements still arrive
+    * from the lanes and have to be passed over, however many they are and whenever they arrive.
     */
-  val offsetGroupCheck: Bool = (!offsetEEW(0) || !offsetGroupMatch(0)) && (!offsetEEW(1) || offsetGroupMatch === 0.U)
+  val offsetGroupCheck: Bool = offsetGroupIndexOfMemoryRequest === indexOfIndexedInstructionOffsets
 
   /** offset for unit stride instruction. */
   val offsetForUnitStride: UInt = groupIndex ## nextElementForMemoryRequestIndex
