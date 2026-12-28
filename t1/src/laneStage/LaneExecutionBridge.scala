@@ -601,5 +601,10 @@ class LaneExecutionBridge(parameter: LaneParameter, isLastSlot: Boolean, slotInd
   val executionTypeInRecord: UInt = getExecuteUnitTag(parameter)(executionRecord.decodeResult)
   val enqType:   UInt = getExecuteUnitTag(parameter)(enqueue.bits.decodeResult)
   val typeCheck: Bool = (executionTypeInRecord === enqType) || !(executionRecordValid || recordQueue.deq.valid)
-  enqueue.ready := (!executionRecordValid || recordDequeueReady) && typeCheck
+  // The first group of an instruction clears reduceResult and maskFormatResultForGroup (updateMaskResult).
+  // Responses of the previous instruction that are still outstanding are merged with these registers (partial
+  // last group of a reduction, mask bits of a compare), so the first group has to wait until the bridge is empty.
+  val firstGroupCheck: Bool =
+    if (isLastSlot) !(enqueue.bits.groupCounter === 0.U && (executionRecordValid || recordQueue.deq.valid)) else true.B
+  enqueue.ready := (!executionRecordValid || recordDequeueReady) && typeCheck && firstGroupCheck
 }
