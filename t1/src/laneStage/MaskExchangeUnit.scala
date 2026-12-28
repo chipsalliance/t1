@@ -743,8 +743,10 @@ class MaskExchangeUnit(parameter: LaneParameter) extends Module {
       * the angle. Calculate the increment of the read register and compare it with lmul to know whether the index
       * exceeds vlMax. vlmul needs to distinguish between integers and floating points
       */
+    // With a fractional LMUL the index is out of range as soon as it leaves the first register, whatever its position
+    // inside the register it lands in.
     val readOverlap =
-      (vlmul(2) && readDecimal >= intLMULInput(3, 1)) ||
+      (vlmul(2) && (readDecimal >= intLMULInput(3, 1) || readAccessRegGrowth.orR)) ||
         (!vlmul(2) && readAccessRegGrowth >= intLMULInput) ||
         (readAllDataPosition >> log2Ceil(parameter.vLen)).asUInt.orR
     val unChange    = slideUp && (elementIndex.asBools.last || lagerThanVL)

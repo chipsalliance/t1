@@ -373,8 +373,9 @@ class MaskUnit(val parameter: T1Parameter)
       * the angle. Calculate the increment of the read register and compare it with lmul to know whether the index
       * exceeds vlMax. vlmul needs to distinguish between integers and floating points
       */
+    // With a fractional LMUL the index is out of range as soon as it leaves the first register.
     val overlap     =
-      (vlmul(2) && decimal >= intLMULInput(3, 1)) ||
+      (vlmul(2) && (decimal >= intLMULInput(3, 1) || accessRegGrowth.orR)) ||
         (!vlmul(2) && accessRegGrowth >= intLMULInput) ||
         (elementIndex >> log2Ceil(parameter.vLen)).asUInt.orR
     val notNeedRead = overlap
