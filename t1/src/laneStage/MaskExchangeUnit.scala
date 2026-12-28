@@ -244,6 +244,14 @@ class MaskExchangeUnit(parameter: LaneParameter) extends Module {
   @public
   val instructionValid: UInt = IO(Input(UInt(parameter.chaining1HBits.W)))
 
+  /** a reduction that this lane takes part in has entered the lane but has not started in this stage yet */
+  @public
+  val reducePending: Bool = IO(Input(Bool()))
+
+  /** the reduction starts in this stage: it will wait for the partial result of the previous lane */
+  @public
+  val reduceStartReport: Bool = IO(Output(Bool()))
+
   @public
   val reduceResultOut: UInt = IO(Output(UInt(parameter.vlMaxBits.W)))
 
@@ -393,6 +401,7 @@ class MaskExchangeUnit(parameter: LaneParameter) extends Module {
   val orderHitLast: Bool = (maskPipeEnqReq.groupCounter ## laneIndex) ===
     ((maskReqQueue.deq.bits.maskPipe.vl - 1.U) >> log2Ceil(parameter.laneScale)).asUInt
   val reduceStart: Bool = Mux(maskPipeEnqOrder, firstFroup, !maskPipeEnqReq.sSendResponse)
+  reduceStartReport := normalEnqFire && maskPipeEnqReduce && reduceStart
   when(normalEnqFire) {
     maskPipeReqReg.mask := enqMask
     maskPipeMessageReg  := maskReqQueue.deq.bits.maskPipe
@@ -1075,7 +1084,12 @@ class MaskExchangeUnit(parameter: LaneParameter) extends Module {
   val sew1HCorrection: UInt =
     (maskPipeMessageReg.sew1H << maskPipeReqReg.decodeResult(Decoder.widenReduce)).asUInt(2, 0)
   foldFinish               := ((1.U << reduceResultSize).asUInt & sew1HCorrection).orR
-  reduceMaskResponse.ready := stateWMaskRequest || stateIdle
+  // An idle lane passes the partial result on, which is right for a lane without an element of the instruction. A lane
+  // that has elements but is late (its source is still being written by an older instruction) is idle as well: it must
+  // keep the partial result of the previous lane waiting until its own last group has arrived, or its part is lost and
+  // it waits forever in wMaskRequest.
+  reduceMaskResponse.ready := stateWMaskRequest ||
+    (stateIdle && !(reducePending && !reduceMaskResponse.bits.finish))
   val willHitLast: Bool = reduceMaskResponse.bits.hitLast | hitLast
   when(stateWMaskRequest && reduceMaskResponse.fire) {
     reduceState      :=
