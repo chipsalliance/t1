@@ -1276,7 +1276,10 @@ class Lane(val parameter: LaneParameter) extends Module with SerializableModule[
   vrf.io.instructionWriteReport.bits.indexType              := laneRequest.valid && laneRequest.bits.loadStore
   // TODO: move ma to [[V]]
   vrf.io.instructionWriteReport.bits.ma                     := laneRequest.bits.ma
-  vrf.io.instructionWriteReport.bits.onlyRead               := laneRequest.bits.decodeResult(Decoder.popCount)
+  // The record of a gather must not be released by elementMask: a lane without a destination element still holds
+  // source elements for the other lanes.
+  vrf.io.instructionWriteReport.bits.onlyRead               := laneRequest.bits.decodeResult(Decoder.popCount) ||
+    (laneRequest.bits.decodeResult(Decoder.gather) && laneRequest.bits.decodeResult(Decoder.vtype))
   // for mask unit
   vrf.io.instructionWriteReport.bits.slow                   := laneRequest.bits.decodeResult(Decoder.special)
   vrf.io.instructionWriteReport.bits.oooWrite               :=
@@ -1296,7 +1299,10 @@ class Lane(val parameter: LaneParameter) extends Module with SerializableModule[
   // load need wait for write queue clear in lsu write queue
   vrf.io.instructionWriteReport.bits.state.wWriteQueueClear := !(laneRequest.bits.loadStore && !laneRequest.bits.store)
   vrf.io.instructionWriteReport.bits.state.wLaneLastReport  := !laneRequest.valid
-  vrf.io.instructionWriteReport.bits.state.wTopLastReport   := !laneRequest.bits.decodeResult(Decoder.maskUnit)
+  // gather(vv): the other lanes read vs2 from this lane after this lane has finished its own part, so the record
+  // waits for the last report of the top (T1: gatherLastReport)
+  vrf.io.instructionWriteReport.bits.state.wTopLastReport   := !laneRequest.bits.decodeResult(Decoder.maskUnit) &&
+    !vrf.io.instructionWriteReport.bits.gather
   vrf.io.instructionWriteReport.bits.state.wLaneClear       := false.B
 
   val elementSizeForOneRegister: Int  = parameter.vLen / parameter.datapathWidth / parameter.laneNumber
@@ -1342,7 +1348,16 @@ class Lane(val parameter: LaneParameter) extends Module with SerializableModule[
   vrf.io.lsuLastReport                      := lsuLastReport
   vrf.io.loadDataInLSUWriteQueue            := loadDataInLSUWriteQueue
   vrf.io.dataInLane                         := instructionValid
-  instructionFinished                       := vrf.io.vrfSlotRelease | emptyReport
+  // The top sends the last report of a gather when every lane has reported the instruction finished. For a gather a
+  // lane therefore reports at its own last report (no data of the instruction left in this lane), not at the
+  // release of the record, which now waits for the top.
+  val gatherRecord: UInt = RegInit(0.U(parameter.chaining1HBits.W))
+  gatherRecord        := (gatherRecord & (~vrf.io.vrfSlotRelease).asUInt) | maskAnd(
+    vrf.io.instructionWriteReport.valid && vrf.io.instructionWriteReport.bits.gather,
+    indexToOH(laneRequest.bits.instructionIndex, parameter.chainingSize)
+  ).asUInt
+  instructionFinished := (vrf.io.vrfSlotRelease & (~gatherRecord).asUInt) | emptyReport |
+    (instructionFinishInSlot & gatherRecord)
   writeReadyForLsu                          := vrf.io.writeReadyForLsu
   vrfReadyToStore                           := vrf.io.vrfReadyToStore
   tokenManager.crossWrite2Reports.zipWithIndex.foreach { case (rpt, rptIndex) =>
