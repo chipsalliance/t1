@@ -1157,6 +1157,8 @@ class T1(val parameter: T1Parameter)
   lsuRequestTopWire.bits.csrInterface.vl                                := evlForLsu
 
   // connect lsu <-> lsu interface(top related)
+  // last report for offsets that are dropped on the way to the LSU, see below
+  val staleOffsetReport: UInt = Wire(UInt(parameter.chaining1HBits.W))
   lsu.request.valid                 := lsuIF.io.lsuRequest.valid
   lsuIF.io.lsuRequest.ready         := lsu.request.ready
   lsu.request.bits                  := lsuIF.io.lsuRequest.bits.request
@@ -1165,7 +1167,7 @@ class T1(val parameter: T1Parameter)
   lsuIF.io.lsuReportToTop.bits.last := lsu.lastReport
   // connect lsu <-> lsu interface(lane related)
   lsuIF.io.vrfReadRequest.zip(lsu.vrfReadDataPorts).foreach { case (sink, source) => sink <> source }
-  lsuIF.io.lsuReport                := lsu.lastReport
+  lsuIF.io.lsuReport                := lsu.lastReport | staleOffsetReport
   lsuIF.io.dataInWriteQueue         := lsu.dataInWriteQueue
   lsuIF.io.vrfWriteRequest.zip(lsu.vrfWritePort).foreach { case (sink, source) => sink <> source }
 
@@ -1174,13 +1176,34 @@ class T1(val parameter: T1Parameter)
     sink.bits    := source.bits
     source.ready := true.B
   }
+  // The access unit takes offsets only while it is busy. When it finishes an indexed instruction early (all remaining
+  // elements are masked off), the lanes still send the offsets of the rest of that instruction. They would wait
+  // forever, or be taken by the next indexed instruction as its own. Drop an offset whose instruction is still in a
+  // slot but has already finished in the LSU, and report the end of that instruction to the lanes again: a lane counts
+  // every offset it has sent as pending until it sees a last report. Offsets of an instruction that the LSU has not
+  // started yet (its request waits behind a running unit-stride access) keep waiting.
+  val lsuFinishedInstruction: UInt = slots.map { control =>
+    maskAnd(
+      !control.state.idle && control.record.isLoadStore && control.endTag.last,
+      indexToOH(control.record.instructionIndex, parameter.chainingSize)
+    ).asUInt
+  }.reduce(_ | _)
+  val staleOffset:            Vec[Bool] = Wire(Vec(parameter.laneNumber, Bool()))
   lsu.offsetReadResult.zipWithIndex.foreach { case (sink, index) =>
     val source = lsuIF.io.maskUnitRequest(index)
-    sink.valid                 := source.valid
+    staleOffset(index)         := source.valid &&
+      ohCheck(lsuFinishedInstruction, source.bits.index, parameter.chainingSize)
+    sink.valid                 := source.valid && !staleOffset(index)
     sink.bits                  := source.bits.source2
     lsu.offsetReadIndex(index) := source.bits.index
-    source.ready               := sink.ready
+    source.ready               := sink.ready || staleOffset(index)
   }
+  staleOffsetReport := lsuIF.io.maskUnitRequest
+    .zip(staleOffset)
+    .map { case (source, stale) =>
+      maskAnd(stale, indexToOH(source.bits.index, parameter.chainingSize)).asUInt
+    }
+    .reduce(_ | _)
   lsu.v0UpdateVec.zip(lsuIF.io.v0Update).foreach { case (sink, source) =>
     sink.valid   := source.valid
     sink.bits    := source.bits
