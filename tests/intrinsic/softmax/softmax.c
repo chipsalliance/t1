@@ -368,7 +368,7 @@ void reduce(float *a, float *result_sum, int len) {
   for (; (l = __riscv_vsetvl_e32m8(vblkCnt)) > 0; vblkCnt -= l) {
     vx = __riscv_vle32_v_f32m8(a, l);
     a += l;
-    vy = __riscv_vfadd_vv_f32m8(vy, vx, l);
+    vy = __riscv_vfadd_vv_f32m8_tu(vy, vy, vx, l);
   }
   vblkCnt = len;
   vfloat32m1_t vec_sum;
@@ -438,16 +438,16 @@ void process_max(float *src, float *dest, int32_t len) {
 
   uint32_t vblkCnt = len; /* Loop counter */
   size_t l = __riscv_vsetvl_e32m8(vblkCnt);
-  vfloat32m1_t vec_zero = __riscv_vfmv_v_f_f32m1(0, l);
+  vfloat32m1_t vec_zero = __riscv_vfmv_v_f_f32m1(-INFINITY, l);
 
   vfloat32m8_t vx, vy;
   float max_value;
   float *src_addr = src;
-  vy = __riscv_vfmv_v_f_f32m8(0, __riscv_vsetvl_e32m8(vblkCnt));
+  vy = __riscv_vfmv_v_f_f32m8(-INFINITY, __riscv_vsetvl_e32m8(vblkCnt));
   for (; (l = __riscv_vsetvl_e32m8(vblkCnt)) > 0; vblkCnt -= l) {
     vx = __riscv_vle32_v_f32m8(src_addr, l);
     src_addr += l;
-    vy = __riscv_vfmax_vv_f32m8(vx, vy, l);
+    vy = __riscv_vfmax_vv_f32m8_tu(vy, vx, vy, l);
   }
 
   vblkCnt = len;
@@ -493,7 +493,7 @@ void *memcpy_vec(void *dst, void *src, size_t n) {
 int test(void) {
   int ret = 0;
 
-  memcpy_vec(src_f32, test_data, ARRAY_ZIZE);
+  memcpy_vec(src_f32, test_data, ARRAY_ZIZE * sizeof(float));
 
   softmax();
 
